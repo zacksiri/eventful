@@ -70,61 +70,30 @@ defmodule Eventful.Transition do
                         :current_state
                       )
 
+      # Inserts the event and updates the resource in one transaction. When
+      # the transition is reached through multi/3, the transaction is not
+      # run and {:ok, %Ecto.Multi{}} is returned instead.
       @spec transit({Ecto.Changeset.t(), Ecto.Changeset.t()}) ::
-              {:ok, any} | {:error, any}
-      def transit({changeset, event_changeset}) do
-        Multi.new()
-        |> Multi.insert(:event, event_changeset)
-        |> Multi.update(:resource, changeset,
-          stale_error_field: @eventful_state
+              {:ok, Eventful.Transition.t() | Ecto.Multi.t()}
+              | {:error, Eventful.Error.t()}
+      def transit(changes) do
+        Eventful.Transition.transit(changes, nil,
+          state: @eventful_state,
+          repo: unquote(repo),
+          timeout: unquote(timeout)
         )
-        |> unquote(repo).transaction(timeout: unquote(timeout))
-        |> case do
-          {:ok, transaction} ->
-            {:ok,
-             %Eventful.Transition{
-               event: transaction.event,
-               resource: transaction.resource
-             }}
-
-          {:error, code, message, data} ->
-            {:error,
-             %Eventful.Error{
-               code: code,
-               message: message,
-               data: data
-             }}
-
-          {:error, value} ->
-            {:error, %Eventful.Error{code: :transaction, message: value}}
-        end
       end
 
-      @spec transit({Ecto.Changeset.t(), Ecto.Changeset.t()}, atom) ::
-              {:ok, any} | {:error, any}
-      def transit({changeset, event_changeset}, module) do
-        Multi.new()
-        |> Multi.insert(:event, event_changeset)
-        |> Multi.update(:resource, changeset,
-          stale_error_field: @eventful_state
+      # Like transit/1, and runs the trigger module in the same transaction.
+      @spec transit({Ecto.Changeset.t(), Ecto.Changeset.t()}, module) ::
+              {:ok, Eventful.Transition.t() | Ecto.Multi.t()}
+              | {:error, Eventful.Error.t()}
+      def transit(changes, trigger) do
+        Eventful.Transition.transit(changes, trigger,
+          state: @eventful_state,
+          repo: unquote(repo),
+          timeout: unquote(timeout)
         )
-        |> Multi.run(:trigger, module, :call, [])
-        |> unquote(repo).transaction(timeout: unquote(timeout))
-        |> case do
-          {:ok, transaction} ->
-            {:ok,
-             %Eventful.Transition{
-               event: transaction.event,
-               resource: transaction.resource,
-               trigger: transaction.trigger
-             }}
-
-          {:error, code, message, data} ->
-            {:error, %Eventful.Error{code: code, message: message, data: data}}
-
-          {:error, value} ->
-            {:error, %Eventful.Error{code: :transaction, message: value}}
-        end
       end
     end
   end
@@ -145,6 +114,91 @@ defmodule Eventful.Transition do
           state.from == Map.get(resource, @eventful_state)
         end)
       end
+
+      if @transitions != [] do
+        # Runs the transition for the event in params and commits it.
+        def call(actor, resource, params) do
+          Eventful.Transition.with_mode(:transaction, fn ->
+            __eventful_transition__(actor, resource, params)
+          end)
+        end
+
+        # Builds the transition for the event in params without running it:
+        # {:ok, %Ecto.Multi{}} with the steps :event, :resource and, with a
+        # trigger, :trigger. Guards in the transition body still run here.
+        def multi(actor, resource, params) do
+          Eventful.Transition.with_mode(:multi, fn ->
+            __eventful_transition__(actor, resource, params)
+          end)
+        end
+      end
+    end
+  end
+
+  @mode_key {__MODULE__, :mode}
+
+  @doc false
+  # Runs `fun` with transit/1,2 either committing (:transaction) or returning
+  # the Ecto.Multi (:multi). The mode is set for this process only, for the
+  # duration of `fun`, and the previous mode is restored afterwards, so a
+  # transition run from inside another one gets its own mode.
+  @spec with_mode(:transaction | :multi, (-> result)) :: result when result: any
+  def with_mode(mode, fun) when mode in [:transaction, :multi] do
+    previous = Process.put(@mode_key, mode)
+
+    try do
+      fun.()
+    after
+      if previous,
+        do: Process.put(@mode_key, previous),
+        else: Process.delete(@mode_key)
+    end
+  end
+
+  @doc false
+  def transit(changes, trigger, options) do
+    multi = build_multi(changes, trigger, Keyword.fetch!(options, :state))
+
+    case Process.get(@mode_key, :transaction) do
+      :multi ->
+        {:ok, multi}
+
+      :transaction ->
+        run(
+          multi,
+          Keyword.fetch!(options, :repo),
+          Keyword.fetch!(options, :timeout)
+        )
+    end
+  end
+
+  defp build_multi({changeset, event_changeset}, trigger, state) do
+    Ecto.Multi.new()
+    |> Ecto.Multi.insert(:event, event_changeset)
+    |> Ecto.Multi.update(:resource, changeset, stale_error_field: state)
+    |> maybe_run_trigger(trigger)
+  end
+
+  defp maybe_run_trigger(multi, nil), do: multi
+
+  defp maybe_run_trigger(multi, trigger),
+    do: Ecto.Multi.run(multi, :trigger, trigger, :call, [])
+
+  defp run(multi, repo, timeout) do
+    case repo.transaction(multi, timeout: timeout) do
+      {:ok, transaction} ->
+        {:ok,
+         %__MODULE__{
+           event: transaction.event,
+           resource: transaction.resource,
+           trigger: Map.get(transaction, :trigger)
+         }}
+
+      {:error, code, message, data} ->
+        {:error, %Eventful.Error{code: code, message: message, data: data}}
+
+      {:error, value} ->
+        {:error, %Eventful.Error{code: :transaction, message: value}}
     end
   end
 
@@ -176,7 +230,8 @@ defmodule Eventful.Transition do
         via: unquote(event_name)
       }
 
-      def call(
+      @doc false
+      def __eventful_transition__(
             actor,
             %unquote(module){@eventful_state => unquote(current_state)} =
               resource,
