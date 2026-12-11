@@ -13,7 +13,7 @@ You can add `eventful` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:eventful, "~> 3.0.0"}
+    {:eventful, "~> 3.3.0"}
   ]
 end
 ```
@@ -104,12 +104,12 @@ defmodule MyApp.Post.Transitions do
   alias MyApp.Post
 
   Post
-  |> transition([from: "draft", to: "published", via: "publish", fn changes ->
+  |> transition([from: "draft", to: "published", via: "publish"], fn changes ->
     transit(changes)
   end)
 
   Post
-  |> transition([from: "published", to: "draft", via: "drafting", fn changes ->
+  |> transition([from: "published", to: "draft", via: "drafting"], fn changes ->
     transit(changes)
   end)
 end
@@ -160,13 +160,13 @@ end
 defimpl Eventful.Transit, for: MyApp.Post do
   alias MyApp.Post.UserEvent
 
-  def create(resource, actor, event_name, options \\ []) do
+  def perform(post, user, event_name, options \\ []) do
     comment = Keyword.get(options, :comment)
-    parameters = Keyword.get(options, :parameters)
+    parameters = Keyword.get(options, :parameters, %{})
 
     UserEvent.handle(post, user, %{
       domain: "transitions", 
-      event_name: event_name,
+      name: event_name,
       comment: comment,
       parameters: parameters
     })
@@ -189,6 +189,25 @@ defmodule MyApp.Repo.Migrations.AddCurrentStateToPosts do
   end
 end
 ```
+
+### Optimistic locking and triggers
+
+To use optimistic locking, pass `lock: :current_state_version` to `governs/3`, add `field :current_state_version, :integer, default: 0` to the schema, and add the corresponding integer column to the migration.
+
+To run a trigger for the published state, define a trigger module:
+
+```elixir
+defmodule MyApp.Post.Triggers do
+  use Eventful.Trigger
+
+  MyApp.Post
+  |> trigger([currently: "published"], fn _event, post ->
+    {:ok, post}
+  end)
+end
+```
+
+In the publish transition, call `transit(changes, MyApp.Post.Triggers)` to invoke that module.
 
 ## Transitioning the State
 
