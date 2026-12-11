@@ -59,7 +59,13 @@ end
 
 ## Migration
 
-To make this work you'll also need to add a migration.
+The events table needs a migration. Generate it from the event schema:
+
+```bash
+mix eventful.gen.migration MyApp.Post.UserEvent
+```
+
+The generator reads the table name, the parent and actor foreign keys and the id type from the `use Eventful` options, and writes `priv/repo/migrations/<timestamp>_create_post_user_events.exs`:
 
 ```elixir
 defmodule MyApp.Repo.Migrations.CreatePostUserEvents do
@@ -71,19 +77,10 @@ defmodule MyApp.Repo.Migrations.CreatePostUserEvents do
       add(:domain, :string, null: false)
       add(:metadata, :map, default: "{}")
 
-      add(
-        :post_id,
-        references(:posts, on_delete: :restrict),
-        null: false
-      )
+      add(:post_id, references(:posts, on_delete: :restrict), null: false)
+      add(:user_id, references(:users, on_delete: :restrict), null: false)
 
-      add(
-        :user_id,
-        references(:users, on_delete: :restrict),
-        null: false
-      )
-
-      timestamps()
+      timestamps(type: :utc_datetime_usec)
     end
 
     create(index(:post_user_events, [:post_id]))
@@ -91,6 +88,10 @@ defmodule MyApp.Repo.Migrations.CreatePostUserEvents do
   end
 end
 ```
+
+It takes the same `-r`/`--repo` and `--migrations-path` options as `mix ecto.gen.migration`. With `binary_id: true` the table gets a `:binary_id` primary key and `type: :binary_id` foreign keys.
+
+If you write the migration by hand, use `timestamps(type: :utc_datetime_usec)`: the event schema stores microsecond timestamps, and plain `timestamps()` would drop the microseconds on Postgres.
 
 ## State Machine
 Next you'll need to define your `Transitions` this will allow you to define which states the post can transition to.
