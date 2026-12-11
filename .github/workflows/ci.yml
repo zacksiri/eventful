@@ -10,13 +10,20 @@ permissions:
   contents: read
 jobs:
   library:
-    # The suite needs Postgres, and service containers run on Linux runners
-    # only, so there is no macOS leg.
+    name: library (${{ matrix.adapter }})
+    # The suite runs once per database adapter. The Postgres leg needs a
+    # service container, and those run on Linux runners only, so there is no
+    # macOS leg.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        adapter: [postgres, sqlite]
     services:
       postgres:
-        image: postgres:17
+        # An empty image skips the service on the SQLite leg.
+        image: ${{ matrix.adapter == 'postgres' && 'postgres:17' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -29,7 +36,10 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      # Read by config/test.exs; the service listens on localhost:5432.
+      # Read by config/test.exs and mix.exs: picks the test repo's adapter.
+      EVENTFUL_ADAPTER: ${{ matrix.adapter }}
+      # Read by config/test.exs on the Postgres leg; the service listens on
+      # localhost:5432.
       POSTGRES_HOST: localhost
       POSTGRES_USERNAME: postgres
       POSTGRES_PASSWORD: postgres

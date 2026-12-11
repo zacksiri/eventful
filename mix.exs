@@ -10,6 +10,7 @@ defmodule Eventful.MixProject do
       version: @version,
       elixir: "~> 1.8",
       elixirc_paths: elixirc_paths(Mix.env()),
+      build_path: build_path(),
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
       package: package(),
@@ -45,6 +46,16 @@ defmodule Eventful.MixProject do
       licenses: ["MIT"],
       links: %{github: "https://github.com/zacksiri/eventful"}
     ]
+  end
+
+  # The test repo's adapter is chosen at compile time from EVENTFUL_ADAPTER
+  # (see config/test.exs), so SQLite builds go to their own directory and
+  # switching adapters never reuses a build made for the other one.
+  defp build_path do
+    case System.get_env("EVENTFUL_ADAPTER") do
+      "sqlite" -> "_build/sqlite"
+      _ -> "_build"
+    end
   end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
@@ -85,6 +96,7 @@ defmodule Eventful.MixProject do
       {:ecto_sql, "~> 3.0"},
       {:jason, "~> 1.0"},
       {:postgrex, "~> 0.14", only: :test},
+      {:ecto_sqlite3, "~> 0.27", only: :test},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.27", only: :dev, runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}

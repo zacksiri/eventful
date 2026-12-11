@@ -198,6 +198,49 @@ That's it! That's how your set up your first auditable state machine on your sch
 {:ok, transition} = Eventful.Transit.perform(post, user, "publish")
 ```
 
+## SQLite
+
+Eventful works with SQLite through [`ecto_sqlite3`](https://hex.pm/packages/ecto_sqlite3) as well as with Postgres. Its test suite runs against both in CI.
+
+The migrations above need two changes:
+
+- SQLite has no `citext`, so use `:string` for the state field. Comparisons on it are case-sensitive, which is fine as long as your transitions use the same casing as the stored states.
+- The `metadata` column is `:map`, which `ecto_sqlite3` stores as JSON text. `default: "{}"` works as written.
+
+```elixir
+defmodule MyApp.Repo.Migrations.CreatePostUserEvents do
+  use Ecto.Migration
+
+  def change do
+    alter table(:posts) do
+      add(:current_state, :string, default: "draft", null: false)
+    end
+
+    create(index(:posts, [:current_state]))
+
+    create table(:post_user_events) do
+      add(:name, :string, null: false)
+      add(:domain, :string, null: false)
+      add(:metadata, :map, default: "{}")
+
+      add(:post_id, references(:posts, on_delete: :restrict), null: false)
+      add(:user_id, references(:users, on_delete: :restrict), null: false)
+
+      timestamps()
+    end
+
+    create(index(:post_user_events, [:post_id]))
+    create(index(:post_user_events, [:user_id]))
+  end
+end
+```
+
+### Concurrent transitions
+
+SQLite allows one writer at a time, so transitions that run at the same time are applied one after another. Eventful still checks the state each transition started from. If two transitions start from the same state, the first one commits. The second sees that the record has moved and returns `{:error, %Eventful.Error{code: :resource}}`, with `"is stale"` on the state field. It writes no event.
+
+A transition waits for the write lock for up to the connection's `busy_timeout`, 2 seconds by default. If it waits longer, it raises `Exqlite.Error` ("Database busy") instead of returning an error. If your app has long write transactions, raise `busy_timeout` in your repo's config.
+
 ## Copyright and License
 
 Copyright (c) 2022, Zack Siri.
