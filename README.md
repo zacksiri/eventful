@@ -92,6 +92,22 @@ end
 
 It takes the same `-r`/`--repo` and `--migrations-path` options as `mix ecto.gen.migration`. Key types are always written out (`:bigserial` for integer ids), so your repo's `:migration_primary_key` and `:migration_foreign_key` settings can't make the table differ from the schema. With `binary_id: true` the table gets a `:binary_id` primary key and `type: :binary_id` foreign keys.
 
+Without `table_name:`, the table is named after the parent relation. For this schema:
+
+```elixir
+defmodule MyApp.Post.Event do
+  use Eventful,
+    parent: {:post, MyApp.Post},
+    actor: {:user, MyApp.User}
+end
+```
+
+```bash
+mix eventful.gen.migration MyApp.Post.Event
+```
+
+writes `<timestamp>_create_post_events.exs`, which creates `post_events` with the same columns and indexes. If a parent has more than one event schema, give each its own `table_name:` so they don't share the default table.
+
 If you write the migration by hand, use `timestamps(type: :utc_datetime_usec)`: the event schema stores microsecond timestamps, and plain `timestamps()` would drop the microseconds on Postgres.
 
 ## State Machine
