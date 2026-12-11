@@ -5,13 +5,12 @@
 #   package=live|missing
 #   docs=live|missing
 #
-# It reads only the public release endpoint, so it needs no credentials: the
-# workflow publishes through Hex's workload identity and stores no API key.
+# It reads only the public release endpoint, so it needs no credentials and
+# never sees HEX_API_KEY.
 #
 # - live: Hex serves it.
 # - missing: Hex does not serve it. That includes a release still waiting for
-#   an owner's approval, which only the publish token can see; mix hex.publish
-#   --wait follows that state itself.
+#   an owner's approval; mix hex.publish --wait follows that state itself.
 #
 # Any other answer stops with an error rather than risk a second upload.
 #
