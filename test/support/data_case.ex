@@ -1,5 +1,10 @@
 defmodule Eventful.DataCase do
+  @moduledoc false
+
   use ExUnit.CaseTemplate
+
+  alias Ecto.Adapters.SQL.Sandbox
+  alias Eventful.Test.Repo
 
   using do
     quote do
@@ -13,10 +18,10 @@ defmodule Eventful.DataCase do
   end
 
   setup tags do
-    :ok = Ecto.Adapters.SQL.Sandbox.checkout(Eventful.Test.Repo)
+    :ok = Sandbox.checkout(Repo)
 
     if !tags[:async] do
-      Ecto.Adapters.SQL.Sandbox.mode(Eventful.Test.Repo, {:shared, self()})
+      Sandbox.mode(Repo, {:shared, self()})
     end
 
     :ok

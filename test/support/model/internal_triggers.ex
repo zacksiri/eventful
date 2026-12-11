@@ -1,4 +1,6 @@
 defmodule Eventful.Test.Model.InternalTriggers do
+  @moduledoc false
+
   use Eventful.Trigger, eventful_state: :internal_state
 
   alias Eventful.Test.Model

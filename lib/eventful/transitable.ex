@@ -72,7 +72,7 @@ defmodule Eventful.Transitable do
 
   defmacro __before_compile__(_env) do
     quote do
-      def governors(), do: @governors
+      def governors, do: @governors
 
       def state_changeset(%_{} = resource, attrs) do
         fields = Enum.map(@governors, fn g -> g.governs end)

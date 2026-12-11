@@ -4,8 +4,8 @@ defmodule Eventful.TransitionsTest do
   use Eventful.DataCase
 
   alias Eventful.Test.{
-    Model,
     Actor,
+    Model,
     User
   }
 

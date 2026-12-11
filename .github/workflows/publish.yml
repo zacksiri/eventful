@@ -1,21 +1,97 @@
 name: Publish
-
+# Publishes the Hex package and its docs when a release tag is pushed. Tags are
+# the bare version (3.4.0, not v3.4.0), as `git flow release finish` creates
+# them on master; the docs source_ref in mix.exs links to that tag. Pushing the
+# tag is the publish decision.
+#
+# eventful is a personal Hex package, and Hex workload identity (OIDC) covers
+# only organization packages, so the job publishes with the HEX_API_KEY
+# repository secret, a package-scoped key that can only publish eventful. If
+# staged publishing is on for the package,
+# `mix hex.publish --wait` shows the approval URL, waits for it, and fails if
+# the release is rejected or expires. The workflow uploads only what Hex does
+# not serve yet, so a rerun never uploads a live release again; if an earlier
+# run's staged release is still waiting, approve or reject it before rerunning.
 on:
   push:
-    tags:
-      - "*.*.*"
-
+    tags: ['*.*.*']
+permissions:
+  contents: read
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  publish:
-    name: Publish to hex
-    runs-on: ubuntu-latest
+  hex:
+    runs-on: ubuntu-24.04
+    # Leaves room for the wait for a Hex approval.
+    timeout-minutes: 90
+    # Add required reviewers or a tag rule to this environment to gate
+    # publishing; HEX_API_KEY itself is a repository secret.
     environment: Release
     steps:
-      - uses: actions/checkout@v4
-      - uses: erlef/setup-beam@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          otp-version: "26"
-          elixir-version: "1.16.3"
-      - uses: cucumber/action-publish-hex@v1.0.0
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag matches the package version and is on master
+        id: version
+        run: |
+          version=$(sed -nE 's/^  @version "([^"]+)"$/\1/p' mix.exs)
+          if [ "${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match mix.exs version ${version}"
+            exit 1
+          fi
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/master || {
+            echo "::error::Tag ${GITHUB_REF_NAME} is not on master"
+            exit 1
+          }
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
         with:
-          hex-api-key: ${{ secrets.HEX_API_KEY }}
+          version: 2026.6.11
+          install: false
+      - run: mise trust && mise install
+      # Hex 2.7 or later: --wait.
+      - run: mise exec -- mix local.hex --force && mise exec -- mix local.rebar --force && mise exec -- mix deps.get
+      - run: mise exec -- mix hex.build
+      # Each of the package and its docs is live (Hex serves it) or missing.
+      # Only what is missing is uploaded. This reads the public endpoint and
+      # needs no credentials.
+      - name: Check for the Hex release
+        id: hex
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: .github/scripts/hex-release-state.sh "${VERSION}" >> "${GITHUB_OUTPUT}"
+      # The key is given only to the publish steps, never to dependency
+      # compilation. The approval URL of a staged release is also raised as a
+      # notice and added to the summary.
+      - name: Publish package and docs
+        if: steps.hex.outputs.package == 'missing'
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+        run: |
+          set -o pipefail
+          mise exec -- mix hex.publish --yes --wait 2>&1 | while IFS= read -r line; do
+            echo "${line}"
+            case "${line}" in
+              *"staged for approval at "*)
+                echo "::notice::${line}"
+                echo "${line}" >> "${GITHUB_STEP_SUMMARY}"
+                ;;
+            esac
+          done
+      - name: Publish docs
+        if: steps.hex.outputs.package == 'live' && steps.hex.outputs.docs == 'missing'
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+        run: |
+          set -o pipefail
+          mise exec -- mix hex.publish docs --yes --wait 2>&1 | while IFS= read -r line; do
+            echo "${line}"
+            case "${line}" in
+              *"staged for approval at "*)
+                echo "::notice::${line}"
+                echo "${line}" >> "${GITHUB_STEP_SUMMARY}"
+                ;;
+            esac
+          done
