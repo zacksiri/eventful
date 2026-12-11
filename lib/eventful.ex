@@ -112,6 +112,13 @@ defmodule Eventful do
       end
 
       @doc false
+      def __eventful__(:parent),
+        do: {unquote(parent_relation), unquote(parent_module)}
+
+      def __eventful__(:actor),
+        do: {unquote(actor_relation), unquote(actor_module)}
+
+      @doc false
       def changeset(%unquote(caller){} = event, attrs) do
         event
         |> cast(attrs, [:name, :domain])

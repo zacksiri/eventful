@@ -94,7 +94,7 @@ defmodule Eventful.MixProject do
   defp deps do
     [
       {:ecto, "~> 3.0"},
-      {:ecto_sql, "~> 3.0"},
+      {:ecto_sql, "~> 3.4"},
       {:jason, "~> 1.0"},
       {:postgrex, "~> 0.14", only: :test},
       {:ecto_sqlite3, "~> 0.27", only: :test},
