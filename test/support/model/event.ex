@@ -12,6 +12,7 @@ defmodule Eventful.Test.Model.Event do
 
   handle(:transitions, using: Model.Transitions)
   handle(:publishings, using: Model.Publishings)
+  handle(:manual, using: Model.ManualHandler)
 end
 
 defimpl Eventful.Transit, for: Eventful.Test.Model do
