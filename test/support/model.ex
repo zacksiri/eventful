@@ -7,12 +7,12 @@ defmodule Eventful.Test.Model do
 
   import Ecto.Changeset
 
-  alias __MODULE__.Transitions
-  alias __MODULE__.Publishings
   alias __MODULE__.Event
+  alias __MODULE__.Publishings
+  alias __MODULE__.Transitions
 
-  alias __MODULE__.InternalTransitions
   alias __MODULE__.InternalEvent
+  alias __MODULE__.InternalTransitions
 
   Transitions
   |> governs(:current_state, on: Event, lock: :current_state_version)

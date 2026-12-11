@@ -87,6 +87,12 @@ defmodule Eventful do
       import Ecto.Changeset
       import Eventful
 
+      Module.register_attribute(__MODULE__, :eventful_handlers,
+        accumulate: true
+      )
+
+      @before_compile Eventful
+
       if unquote(binary_id_type) do
         @primary_key {:id, unquote(binary_id_type), autogenerate: true}
         @foreign_key_type unquote(binary_id_type)
@@ -104,6 +110,13 @@ defmodule Eventful do
 
         timestamps(type: :utc_datetime_usec)
       end
+
+      @doc false
+      def __eventful__(:parent),
+        do: {unquote(parent_relation), unquote(parent_module)}
+
+      def __eventful__(:actor),
+        do: {unquote(actor_relation), unquote(actor_module)}
 
       @doc false
       def changeset(%unquote(caller){} = event, attrs) do
@@ -159,25 +172,87 @@ defmodule Eventful do
       end
   """
   defmacro handle(domain, options) do
-    using = Keyword.get(options, :using)
+    using = options |> Keyword.get(:using) |> expand_alias(__CALLER__)
     string_domain = Atom.to_string(domain)
 
     quote do
-      def handle(
-            resource,
-            user,
-            %{domain: unquote(string_domain)} = event_params
-          ) do
-        unquote(using).call(user, resource, event_params)
-      rescue
-        FunctionClauseError ->
-          {:error,
-           %Eventful.Error{
-             code: :invalid_transition_event,
-             message: "check parameters",
-             data: event_params
-           }}
-      end
+      @eventful_handlers {unquote(string_domain), unquote(using)}
     end
+  end
+
+  # Expanding the alias as if inside a function records a runtime reference to
+  # the handler module, so the event module does not have to be recompiled
+  # whenever the handler changes.
+  defp expand_alias({:__aliases__, _, _} = alias, env),
+    do: Macro.expand(alias, %{env | function: {:handle, 3}})
+
+  defp expand_alias(other, _env), do: other
+
+  @doc false
+  defmacro __before_compile__(env) do
+    handlers =
+      env.module
+      |> Module.get_attribute(:eventful_handlers)
+      |> Enum.reverse()
+
+    handle_clauses =
+      for {domain, using} <- handlers do
+        quote do
+          def handle(
+                resource,
+                actor,
+                %{domain: unquote(domain)} = event_params
+              ) do
+            unquote(using).call(actor, resource, event_params)
+          rescue
+            FunctionClauseError ->
+              Eventful.invalid_event(event_params)
+          end
+        end
+      end
+
+    multi_clauses =
+      for {domain, using} <- handlers do
+        quote do
+          def multi(
+                resource,
+                actor,
+                %{domain: unquote(domain)} = event_params
+              ) do
+            Eventful.build_multi(unquote(using), actor, resource, event_params)
+          rescue
+            FunctionClauseError ->
+              Eventful.invalid_event(event_params)
+          end
+        end
+      end
+
+    handle_clauses ++ multi_clauses
+  end
+
+  @doc false
+  # The handler is called through a variable so a custom Eventful.Handler that
+  # only implements call/3 compiles without warnings.
+  def build_multi(handler, actor, resource, event_params) do
+    if Code.ensure_loaded?(handler) and function_exported?(handler, :multi, 3) do
+      handler.multi(actor, resource, event_params)
+    else
+      {:error,
+       %Eventful.Error{
+         code: :multi_not_supported,
+         message: "#{inspect(handler)} does not implement multi/3",
+         data: event_params
+       }}
+    end
+  end
+
+  @doc false
+  def invalid_event(event_params) do
+    {:error,
+     %Eventful.Error{
+       code: :invalid_transition_event,
+       message: "check parameters",
+       data: event_params
+     }}
   end
 end

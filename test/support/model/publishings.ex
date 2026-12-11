@@ -14,4 +14,10 @@ defmodule Eventful.Test.Model.Publishings do
     [from: "draft", to: "published", via: "publish"],
     fn changes -> transit(changes) end
   )
+
+  Model
+  |> transition(
+    [from: "draft", to: "archived", via: "archive"],
+    fn changes -> transit(changes) end
+  )
 end

@@ -1,42 +1,55 @@
-name: Elixir CI
-
-on: ["push", "pull_request"]
-
+name: CI
+# One run per commit: every pull request, and pushes to the long-lived
+# branches after merge. Feature branch pushes get CI through their PR.
+on:
+  pull_request:
+  push:
+    branches: [develop, master]
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
-  build:
-    runs-on: ubuntu-latest
-
+  library:
+    name: library (${{ matrix.adapter }})
+    # The suite runs once per database adapter. The Postgres leg needs a
+    # service container, and those run on Linux runners only, so there is no
+    # macOS leg.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        adapter: [postgres, sqlite]
     services:
       postgres:
-        image: postgres:15.6
+        # An empty image skips the service on the SQLite leg.
+        image: ${{ matrix.adapter == 'postgres' && 'postgres:17' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: postgres
+          POSTGRES_DB: eventful_test
         ports:
           - 5432:5432
-        # needed because the postgres container does not provide a healthcheck
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
-
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # Read by config/test.exs and mix.exs: picks the test repo's adapter.
+      EVENTFUL_ADAPTER: ${{ matrix.adapter }}
+      # Read by config/test.exs on the Postgres leg; the service listens on
+      # localhost:5432.
+      POSTGRES_HOST: localhost
+      POSTGRES_USERNAME: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: eventful_test
     steps:
-      - uses: actions/checkout@v1
-      - name: Setup elixir
-        uses: erlef/setup-beam@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
         with:
-          elixir-version: 1.16.3 # Define the elixir version [required]
-          otp-version: 26.2.5 # Define the OTP version [required]
-      - name: Install Dependencies
-        run: |
-          export MIX_ENV=test
-          mix local.rebar --force
-          mix local.hex --force
-          mix deps.get
-      - name: Run Tests
-        run: |
-          mix test --trace --slowest 10
-        env:
-          POSTGRES_HOST: localhost
-          POSTGRES_USERNAME: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_PORT: 5432
-          POSTGRES_DB: postgres
+          version: 2026.6.11
+          install: false
+      - run: mise trust && mise install
+      - run: mise exec -- mix local.hex --force && mise exec -- mix local.rebar --force && mise exec -- mix deps.get
+      - run: mise run check

@@ -72,7 +72,7 @@ defmodule Eventful.Transitable do
 
   defmacro __before_compile__(_env) do
     quote do
-      def governors(), do: @governors
+      def governors, do: @governors
 
       def state_changeset(%_{} = resource, attrs) do
         fields = Enum.map(@governors, fn g -> g.governs end)
@@ -84,12 +84,27 @@ defmodule Eventful.Transitable do
           changeset =
             validate_inclusion(acc, g.governs, g.module.valid_states())
 
-          if state_field = get_change(changeset, g.governs) do
-            maybe_apply_lock(changeset, g.lock)
+          if Map.has_key?(changeset.changes, g.governs) do
+            changeset
+            |> require_previous_state(g.governs)
+            |> maybe_apply_lock(g.lock)
           else
             changeset
           end
         end)
+      end
+
+      # Only update the row if the governed field still holds the value
+      # the transition was matched against. A concurrent transition that
+      # already moved the record makes the update stale, so the event
+      # insert is rolled back with it.
+      defp require_previous_state(changeset, field) do
+        previous_state = Map.get(changeset.data, field)
+
+        %{
+          changeset
+          | filters: Map.put(changeset.filters, field, previous_state)
+        }
       end
 
       defp maybe_apply_lock(changeset, nil), do: changeset

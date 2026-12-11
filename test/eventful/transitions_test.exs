@@ -4,8 +4,8 @@ defmodule Eventful.TransitionsTest do
   use Eventful.DataCase
 
   alias Eventful.Test.{
-    Model,
     Actor,
+    Model,
     User
   }
 
@@ -199,6 +199,94 @@ defmodule Eventful.TransitionsTest do
     end
   end
 
+  describe "transition from a stale state" do
+    test "without lock, a second event from the same loaded state is rejected",
+         %{model: model, actor: actor} do
+      assert {:ok, %{resource: published}} =
+               Eventful.Transit.perform(model, actor, "publish",
+                 domain: "publishings"
+               )
+
+      assert published.publish_state == "published"
+
+      # `model` still has publish_state "draft" in memory.
+      assert {:error,
+              %Eventful.Error{
+                code: :resource,
+                message: %Ecto.Changeset{} = changeset
+              }} =
+               Eventful.Transit.perform(model, actor, "archive",
+                 domain: "publishings"
+               )
+
+      assert {"is stale", [stale: true]} ==
+               Keyword.get(changeset.errors, :publish_state)
+
+      assert Repo.get(Model, model.id).publish_state == "published"
+      assert event_names(model, "publishings") == ["publish"]
+    end
+
+    test "without lock, the same event cannot be applied twice",
+         %{model: model, actor: actor} do
+      assert {:ok, _} =
+               Eventful.Transit.perform(model, actor, "publish",
+                 domain: "publishings"
+               )
+
+      assert {:error, %Eventful.Error{code: :resource}} =
+               Eventful.Transit.perform(model, actor, "publish",
+                 domain: "publishings"
+               )
+
+      assert event_names(model, "publishings") == ["publish"]
+    end
+
+    test "without lock, concurrent transitions commit exactly once",
+         %{model: model, actor: actor} do
+      results =
+        ["publish", "archive"]
+        |> Enum.map(fn event_name ->
+          Task.async(fn ->
+            Eventful.Transit.perform(model, actor, event_name,
+              domain: "publishings"
+            )
+          end)
+        end)
+        |> Task.await_many()
+
+      assert [{:ok, %{resource: winner}}] =
+               Enum.filter(results, &match?({:ok, _}, &1))
+
+      assert [{:error, %Eventful.Error{code: :resource}}] =
+               Enum.filter(results, &match?({:error, _}, &1))
+
+      assert Repo.get(Model, model.id).publish_state == winner.publish_state
+      assert length(event_names(model, "publishings")) == 1
+    end
+
+    test "with lock, concurrent transitions commit exactly once",
+         %{model: model, actor: actor} do
+      results =
+        [1, 2]
+        |> Enum.map(fn _ ->
+          Task.async(fn ->
+            Eventful.Transit.perform(model, actor, "process")
+          end)
+        end)
+        |> Task.await_many()
+
+      assert [{:ok, _}] = Enum.filter(results, &match?({:ok, _}, &1))
+
+      assert [{:error, %Eventful.Error{code: :resource}}] =
+               Enum.filter(results, &match?({:error, _}, &1))
+
+      reloaded = Repo.get(Model, model.id)
+      assert reloaded.current_state == "processing"
+      assert reloaded.current_state_version == 1
+      assert event_names(model, "transitions") == ["process"]
+    end
+  end
+
   describe "transitions" do
     test "get all transitions", %{model: _model} do
       assert Enum.count(Model.Transitions.all()) == 4
@@ -223,5 +311,12 @@ defmodule Eventful.TransitionsTest do
                %{from: "created", to: "processing", via: "process"}
              ]
     end
+  end
+
+  defp event_names(model, domain) do
+    Model.Event
+    |> where([e], e.model_id == ^model.id and e.domain == ^domain)
+    |> select([e], e.name)
+    |> Repo.all()
   end
 end

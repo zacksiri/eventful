@@ -41,38 +41,56 @@ end
 
 ## Migration
 
-To make this work you'll also need to add a migration.
+The events table needs a migration. Generate it from the event schema:
+
+```bash
+mix eventful.gen.migration MyApp.Post.UserEvent
+```
+
+The generator reads the table name, the parent and actor foreign keys and the id type from the `use Eventful` options, and writes `priv/repo/migrations/<timestamp>_create_post_user_events.exs`:
 
 ```
 defmodule MyApp.Repo.Migrations.CreatePostUserEvents do
   use Ecto.Migration
 
   def change do
-    create table(:post_user_events) do
+    create table(:post_user_events, primary_key: false) do
+      add(:id, :bigserial, primary_key: true)
       add(:name, :string, null: false)
       add(:domain, :string, null: false)
       add(:metadata, :map, default: "{}")
 
-      add(
-        :post_id,
-        references(:posts, on_delete: :restrict),
-        null: false
-      )
+      add(:post_id, references(:posts, on_delete: :restrict, type: :bigserial), null: false)
+      add(:user_id, references(:users, on_delete: :restrict, type: :bigserial), null: false)
 
-      add(
-        :user_id,
-        references(:users, on_delete: :restrict),
-        null: false
-      )
-
-      timestamps()
+      timestamps(type: :utc_datetime_usec)
     end
 
-    create(index(:post_events, [:post_id]))
-    create(index(:post_events, [:user_id]))
+    create(index(:post_user_events, [:post_id]))
+    create(index(:post_user_events, [:user_id]))
   end
 end
 ```
+
+It takes the same `-r`/`--repo` and `--migrations-path` options as `mix ecto.gen.migration`. Key types are always written out (`:bigserial` for integer ids), so your repo's `:migration_primary_key` and `:migration_foreign_key` settings can't make the table differ from the schema. With `binary_id: true` the table gets a `:binary_id` primary key and `type: :binary_id` foreign keys.
+
+Without `table_name:`, the table is named after the parent relation. For this schema:
+
+```
+defmodule MyApp.Post.Event do
+  use Eventful,
+    parent: {:post, MyApp.Post},
+    actor: {:user, MyApp.User}
+end
+```
+
+```bash
+mix eventful.gen.migration MyApp.Post.Event
+```
+
+writes `<timestamp>_create_post_events.exs`, which creates `post_events` with the same columns and indexes. If a parent has more than one event schema, give each its own `table_name:` so they don't share the default table.
+
+If you write the migration by hand, use `timestamps(type: :utc_datetime_usec)`: the event schema stores microsecond timestamps, and plain `timestamps()` would drop the microseconds on Postgres.
 
 ## State Machine
 Next you'll need to define your `Transitions` this will allow you to define which states the post can transition to.
