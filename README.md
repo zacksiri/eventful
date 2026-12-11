@@ -13,7 +13,7 @@ You can add `eventful` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:eventful, "~> 3.3.0"}
+    {:eventful, "~> 3.4.0"}
   ]
 end
 ```
