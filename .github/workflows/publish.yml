@@ -5,8 +5,9 @@ name: Publish
 # tag is the publish decision.
 #
 # eventful is a personal Hex package, and Hex workload identity (OIDC) covers
-# only organization packages, so the job publishes with the HEX_API_KEY secret
-# of the `Release` environment. If staged publishing is on for the package,
+# only organization packages, so the job publishes with the HEX_API_KEY
+# repository secret, a package-scoped key that can only publish eventful. If
+# staged publishing is on for the package,
 # `mix hex.publish --wait` shows the approval URL, waits for it, and fails if
 # the release is rejected or expires. The workflow uploads only what Hex does
 # not serve yet, so a rerun never uploads a live release again; if an earlier
@@ -24,8 +25,8 @@ jobs:
     runs-on: ubuntu-24.04
     # Leaves room for the wait for a Hex approval.
     timeout-minutes: 90
-    # Holds HEX_API_KEY; add required reviewers to this environment to gate
-    # publishing.
+    # Add required reviewers or a tag rule to this environment to gate
+    # publishing; HEX_API_KEY itself is a repository secret.
     environment: Release
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
