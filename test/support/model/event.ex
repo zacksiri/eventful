@@ -1,7 +1,9 @@
 defmodule Eventful.Test.Model.Event do
+  @moduledoc false
+
   alias Eventful.Test.{
-    Model,
-    Actor
+    Actor,
+    Model
   }
 
   use Eventful,

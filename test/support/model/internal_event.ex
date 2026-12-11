@@ -1,4 +1,6 @@
 defmodule Eventful.Test.Model.InternalEvent do
+  @moduledoc false
+
   alias Eventful.Test.{
     Model,
     User

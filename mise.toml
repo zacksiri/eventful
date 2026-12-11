@@ -1,0 +1,17 @@
+[tools]
+elixir = "1.19.5-otp-27"
+erlang = "27.3.4.16"
+
+[tasks.setup]
+description = "Fetch dependencies"
+run = "mix deps.get"
+
+[tasks.check]
+description = "Format, compile, strict Credo and the test suite (needs Postgres, see config/test.exs)"
+run = [
+  "mix format --check-formatted",
+  "mix compile --warnings-as-errors",
+  "mix credo --strict",
+  # Test-env compile covers test/support; --warnings-as-errors on test covers test files.
+  "MIX_ENV=test mix do compile --warnings-as-errors + test --warnings-as-errors",
+]
