@@ -14,6 +14,10 @@ defmodule Mix.Tasks.Eventful.Gen.Migration do
   written by `mix ecto.gen.migration`, which picks the repo, the migrations
   directory and the timestamp.
 
+  The primary and foreign key types are always written out (`:bigserial`
+  for integer ids), so the repo's `:migration_primary_key` and
+  `:migration_foreign_key` settings don't change them.
+
   ## Command line options
 
     * `-r`, `--repo` - the repo to generate the migration for
@@ -91,7 +95,9 @@ defmodule Mix.Tasks.Eventful.Gen.Migration do
     keys =
       Enum.map([parent, actor], &module.__schema__(:association, &1).owner_key)
 
-    {table_opts, id_column} = primary_key(module)
+    # Key types are always written out, so the repo's :migration_primary_key
+    # and :migration_foreign_key config can't make them differ from the schema.
+    id_type = inspect(migration_type(module.__schema__(:type, :id)))
 
     references =
       Enum.map_join([parent, actor], "\n", fn relation ->
@@ -104,8 +110,9 @@ defmodule Mix.Tasks.Eventful.Gen.Migration do
       end)
 
     """
-        create table(#{table}#{table_opts}) do
-    #{id_column}      add(:name, :string, null: false)
+        create table(#{table}, primary_key: false) do
+          add(:id, #{id_type}, primary_key: true)
+          add(:name, :string, null: false)
           add(:domain, :string, null: false)
           add(:metadata, :map, default: "{}")
 
@@ -119,17 +126,6 @@ defmodule Mix.Tasks.Eventful.Gen.Migration do
     |> String.trim_trailing()
   end
 
-  defp primary_key(module) do
-    case module.__schema__(:type, :id) do
-      :id ->
-        {"", ""}
-
-      type ->
-        {", primary_key: false",
-         "      add(:id, #{inspect(Ecto.Type.type(type))}, primary_key: true)\n"}
-    end
-  end
-
   defp reference(module, relation) do
     %{owner_key: key, related: related, related_key: related_key} =
       module.__schema__(:association, relation)
@@ -137,7 +133,7 @@ defmodule Mix.Tasks.Eventful.Gen.Migration do
     options =
       [on_delete: :restrict]
       |> put_unless(:column, related_key, :id)
-      |> put_unless(:type, migration_type(module.__schema__(:type, key)), :id)
+      |> Kernel.++(type: migration_type(module.__schema__(:type, key)))
       |> Enum.map_join(", ", fn {name, value} ->
         "#{name}: #{inspect(value)}"
       end)
@@ -147,7 +143,8 @@ defmodule Mix.Tasks.Eventful.Gen.Migration do
     "add(#{inspect(key)}, references(#{table}, #{options}), null: false)"
   end
 
-  defp migration_type(:id), do: :id
+  # :id is Ecto's integer id; :bigserial is what a migration uses for it.
+  defp migration_type(:id), do: :bigserial
   defp migration_type(type), do: Ecto.Type.type(type)
 
   defp put_unless(options, _name, default, default), do: options

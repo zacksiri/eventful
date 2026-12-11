@@ -72,13 +72,14 @@ defmodule MyApp.Repo.Migrations.CreatePostUserEvents do
   use Ecto.Migration
 
   def change do
-    create table(:post_user_events) do
+    create table(:post_user_events, primary_key: false) do
+      add(:id, :bigserial, primary_key: true)
       add(:name, :string, null: false)
       add(:domain, :string, null: false)
       add(:metadata, :map, default: "{}")
 
-      add(:post_id, references(:posts, on_delete: :restrict), null: false)
-      add(:user_id, references(:users, on_delete: :restrict), null: false)
+      add(:post_id, references(:posts, on_delete: :restrict, type: :bigserial), null: false)
+      add(:user_id, references(:users, on_delete: :restrict, type: :bigserial), null: false)
 
       timestamps(type: :utc_datetime_usec)
     end
@@ -89,7 +90,7 @@ defmodule MyApp.Repo.Migrations.CreatePostUserEvents do
 end
 ```
 
-It takes the same `-r`/`--repo` and `--migrations-path` options as `mix ecto.gen.migration`. With `binary_id: true` the table gets a `:binary_id` primary key and `type: :binary_id` foreign keys.
+It takes the same `-r`/`--repo` and `--migrations-path` options as `mix ecto.gen.migration`. Key types are always written out (`:bigserial` for integer ids), so your repo's `:migration_primary_key` and `:migration_foreign_key` settings can't make the table differ from the schema. With `binary_id: true` the table gets a `:binary_id` primary key and `type: :binary_id` foreign keys.
 
 If you write the migration by hand, use `timestamps(type: :utc_datetime_usec)`: the event schema stores microsecond timestamps, and plain `timestamps()` would drop the microseconds on Postgres.
 

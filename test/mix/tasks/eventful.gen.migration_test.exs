@@ -44,13 +44,14 @@ defmodule Mix.Tasks.Eventful.Gen.MigrationTest do
              use Ecto.Migration
 
              def change do
-               create table(:model_events) do
+               create table(:model_events, primary_key: false) do
+                 add(:id, :bigserial, primary_key: true)
                  add(:name, :string, null: false)
                  add(:domain, :string, null: false)
                  add(:metadata, :map, default: "{}")
 
-                 add(:model_id, references(:models, on_delete: :restrict), null: false)
-                 add(:actor_id, references(:actors, on_delete: :restrict), null: false)
+                 add(:model_id, references(:models, on_delete: :restrict, type: :bigserial), null: false)
+                 add(:actor_id, references(:actors, on_delete: :restrict, type: :bigserial), null: false)
 
                  timestamps(type: :utc_datetime_usec)
                end
@@ -71,10 +72,11 @@ defmodule Mix.Tasks.Eventful.Gen.MigrationTest do
     assert contents =~
              "defmodule Eventful.Test.Repo.Migrations.CreateModelInternalEvents do"
 
-    assert contents =~ "create table(:model_internal_events) do"
+    assert contents =~
+             "create table(:model_internal_events, primary_key: false) do"
 
     assert contents =~
-             "add(:user_id, references(:users, on_delete: :restrict), null: false)"
+             "add(:user_id, references(:users, on_delete: :restrict, type: :bigserial), null: false)"
 
     assert contents =~ "create(index(:model_internal_events, [:user_id]))"
   end
@@ -181,8 +183,7 @@ defmodule Mix.Tasks.Eventful.Gen.MigrationDatabaseTest do
     %{path: path}
   end
 
-  test "the generated migration creates a table the event schema can use",
-       %{path: path} do
+  defp generate_and_migrate(path) do
     [file] =
       Migration.run([
         "Eventful.Test.Model.GeneratedEvent",
@@ -194,11 +195,23 @@ defmodule Mix.Tasks.Eventful.Gen.MigrationDatabaseTest do
     [{migration, _binary}] = Code.compile_file(file)
     version = file |> Path.basename() |> Integer.parse() |> elem(0)
 
-    assert :ok =
-             Ecto.Migrator.up(Repo, version, migration,
-               log: false,
-               migration_lock: false
-             )
+    result =
+      Ecto.Migrator.up(Repo, version, migration,
+        log: false,
+        migration_lock: false
+      )
+
+    # Both database tests compile this module: unload it so neither
+    # redefines it.
+    :code.purge(migration)
+    :code.delete(migration)
+
+    result
+  end
+
+  test "the generated migration creates a table the event schema can use",
+       %{path: path} do
+    assert :ok = generate_and_migrate(path)
 
     model = Repo.insert!(%Model{})
     actor = Repo.insert!(%Actor{name: "zack"})
@@ -220,5 +233,39 @@ defmodule Mix.Tasks.Eventful.Gen.MigrationDatabaseTest do
     assert reloaded.domain == "transitions"
     # the column keeps the microseconds the schema writes
     assert reloaded.inserted_at == event.inserted_at
+  end
+
+  test "the repo's migration key defaults don't change the generated key types",
+       %{path: path} do
+    config = Application.get_env(:eventful, Repo)
+
+    Application.put_env(
+      :eventful,
+      Repo,
+      config ++
+        [
+          migration_primary_key: [type: :binary_id],
+          migration_foreign_key: [type: :binary_id]
+        ]
+    )
+
+    on_exit(fn -> Application.put_env(:eventful, Repo, config) end)
+
+    assert :ok = generate_and_migrate(path)
+
+    model = Repo.insert!(%Model{})
+    actor = Repo.insert!(%Actor{name: "zack"})
+
+    event =
+      Repo.insert!(%GeneratedEvent{
+        model: model,
+        actor: actor,
+        name: "publish",
+        domain: "transitions",
+        metadata: %Eventful.Metadata{}
+      })
+
+    assert is_integer(event.id)
+    assert Repo.get!(GeneratedEvent, event.id).model_id == model.id
   end
 end
