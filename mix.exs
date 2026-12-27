@@ -80,7 +80,8 @@ defmodule Eventful.MixProject do
       "guides/introduction/getting-started.md",
       "guides/introduction/triggers.md",
       "guides/introduction/guards.md",
-      "guides/introduction/transactions.md"
+      "guides/introduction/transactions.md",
+      "guides/introduction/recorders.md"
     ]
   end
 

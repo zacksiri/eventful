@@ -16,6 +16,8 @@ end)
 |> MyApp.Repo.transaction()
 ```
 
+If the journal is meant to replace the events table, use a [recorder](recorders.md) instead.
+
 `multi/3` takes the same arguments as `handle/3`. Each module that uses `Eventful.Transition` also has `multi/3`, taking the same arguments as `call/3`.
 
 ## What happens when
@@ -28,7 +30,7 @@ When the Multi is **built**:
 
 When the Multi is **run**:
 
-- The event is inserted (step `:event`) and the resource updated (step `:resource`).
+- The event is inserted (step `:event`) and the resource updated (step `:resource`). With a [recorder](recorders.md), the resource is updated first and the recorder runs as step `:event`.
 - If the transition was defined with `transit(changes, Triggers)`, the trigger runs as step `:trigger`.
 - The update only applies if the resource is still in the state the transition started from. If another transition moved it after the Multi was built, the transaction returns `{:error, :resource, changeset, changes_so_far}` with `"is stale"` on the state field, and nothing is written.
 

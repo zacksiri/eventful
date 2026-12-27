@@ -3,7 +3,7 @@ defmodule Eventful.Handler do
   Behaviour for modules that handle an event, such as transitions and triggers.
   """
 
-  @callback call(struct, struct, map) :: {:ok | :error, any}
+  @callback call(actor :: any, resource :: struct, map) :: {:ok | :error, any}
 
   @doc """
   Builds the transition as an `Ecto.Multi` without running it.
@@ -11,7 +11,7 @@ defmodule Eventful.Handler do
   Modules that `use Eventful.Transition` define it. It's optional, so handlers
   written by hand only need `call/3`.
   """
-  @callback multi(struct, struct, map) ::
+  @callback multi(actor :: any, resource :: struct, map) ::
               {:ok, Ecto.Multi.t()} | {:error, any}
 
   @optional_callbacks multi: 3

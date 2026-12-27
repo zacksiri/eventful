@@ -41,7 +41,7 @@ defmodule Eventful.Trigger do
 
     quote do
       def call(_repo, %{
-            event: %{} = event,
+            event: event,
             resource:
               %unquote(module){@eventful_state => unquote(current_state)} =
                 resource
