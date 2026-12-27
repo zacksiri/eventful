@@ -68,7 +68,10 @@ The steps have the same names as with an events table, in both `handle/3` and `m
 2. `:event` calls the recorder.
 3. `:trigger` runs the trigger, if there is one. It receives what the recorder returned as its event.
 
-All of it is one transaction. If the recorder returns `{:error, reason}`, or the trigger fails, nothing is written. `handle/3` then returns `{:error, %Eventful.Error{code: :event, message: reason}}`. A Multi that you run yourself returns `{:error, :event, reason, changes_so_far}`.
+All of it is one transaction. If the recorder or the trigger returns `{:error, reason}`, nothing is written, and the error names the step that failed:
+
+- `handle/3` returns `{:error, %Eventful.Error{code: :event, message: reason}}` for the recorder, and the same with `code: :trigger` for the trigger.
+- A Multi that you run yourself returns `{:error, :event, reason, changes_so_far}` for the recorder, and the same with `:trigger` for the trigger.
 
 What the recorder returns in `{:ok, value}` becomes the `event` of the transition.
 
