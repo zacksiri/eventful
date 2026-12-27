@@ -8,7 +8,7 @@ defmodule Eventful.Error do
 
   @type t :: %__MODULE__{
           code: atom,
-          message: String.t() | atom | map,
+          message: any,
           data: map | String.t()
         }
 end

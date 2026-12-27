@@ -14,6 +14,8 @@ defmodule Mix.Tasks.Eventful.Gen.Migration do
   written by `mix ecto.gen.migration`, which picks the repo, the migrations
   directory and the timestamp.
 
+  An event module with a `:recorder` has no events table, so the task refuses it.
+
   The primary and foreign key types are always written out (`:bigserial`
   for integer ids), so the repo's `:migration_primary_key` and
   `:migration_foreign_key` settings don't change them.
@@ -72,12 +74,20 @@ defmodule Mix.Tasks.Eventful.Gen.Migration do
 
     case Code.ensure_compiled(module) do
       {:module, module} ->
-        if function_exported?(module, :__eventful__, 1) do
-          module
-        else
-          Mix.raise(
-            "#{inspect(module)} is not an Eventful schema, it does not `use Eventful`"
-          )
+        cond do
+          function_exported?(module, :__eventful__, 1) ->
+            module
+
+          function_exported?(module, :__eventful_recorder__, 0) ->
+            Mix.raise(
+              "#{inspect(module)} has no events table to generate a migration for, " <>
+                "it records its transitions with #{inspect(module.__eventful_recorder__())}"
+            )
+
+          true ->
+            Mix.raise(
+              "#{inspect(module)} is not an Eventful schema, it does not `use Eventful`"
+            )
         end
 
       {:error, _} ->
