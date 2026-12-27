@@ -3,7 +3,7 @@ defmodule Eventful.Transition do
   defstruct [:event, :resource, :trigger]
 
   @type t :: %__MODULE__{
-          event: struct,
+          event: any,
           resource: struct,
           trigger: map | nil
         }
@@ -50,6 +50,21 @@ defmodule Eventful.Transition do
           transit(changes)
         end)
       end
+
+  ## Replaying transitions
+
+  Every transition module has `next_state/2`, which checks an event against the
+  state machine without performing it:
+
+      MyApp.Post.Transitions.next_state("created", "publish")
+      #=> {:ok, "published"}
+
+      MyApp.Post.Transitions.next_state("deleted", "publish")
+      #=> :error
+
+  It only looks at the transitions defined in the module: no guard, database or
+  recorder is involved. It also returns `:error` if one state and event name
+  lead to more than one state.
   """
   defmacro __using__(options \\ []) do
     repo = Keyword.get(options, :repo)
@@ -70,14 +85,17 @@ defmodule Eventful.Transition do
                         :current_state
                       )
 
-      # Inserts the event and updates the resource in one transaction. When
+      # Records the event and updates the resource in one transaction. When
       # the transition is reached through multi/3, the transaction is not
       # run and {:ok, %Ecto.Multi{}} is returned instead.
-      @spec transit({Ecto.Changeset.t(), Ecto.Changeset.t()}) ::
+      @spec transit(
+              {Ecto.Changeset.t(), Ecto.Changeset.t() | Eventful.Record.t()}
+            ) ::
               {:ok, Eventful.Transition.t() | Ecto.Multi.t()}
               | {:error, Eventful.Error.t()}
       def transit(changes) do
         Eventful.Transition.transit(changes, nil,
+          transitions: __MODULE__,
           state: @eventful_state,
           repo: unquote(repo),
           timeout: unquote(timeout)
@@ -85,11 +103,15 @@ defmodule Eventful.Transition do
       end
 
       # Like transit/1, and runs the trigger module in the same transaction.
-      @spec transit({Ecto.Changeset.t(), Ecto.Changeset.t()}, module) ::
+      @spec transit(
+              {Ecto.Changeset.t(), Ecto.Changeset.t() | Eventful.Record.t()},
+              module
+            ) ::
               {:ok, Eventful.Transition.t() | Ecto.Multi.t()}
               | {:error, Eventful.Error.t()}
       def transit(changes, trigger) do
         Eventful.Transition.transit(changes, trigger,
+          transitions: __MODULE__,
           state: @eventful_state,
           repo: unquote(repo),
           timeout: unquote(timeout)
@@ -115,6 +137,8 @@ defmodule Eventful.Transition do
         end)
       end
 
+      unquote(next_state())
+
       if @transitions != [] do
         # Runs the transition for the event in params and commits it.
         def call(actor, resource, params) do
@@ -125,11 +149,39 @@ defmodule Eventful.Transition do
 
         # Builds the transition for the event in params without running it:
         # {:ok, %Ecto.Multi{}} with the steps :event, :resource and, with a
-        # trigger, :trigger. Guards in the transition body still run here.
+        # trigger, :trigger. With a recorder, :resource comes first. Guards
+        # in the transition body still run here.
         def multi(actor, resource, params) do
           Eventful.Transition.with_mode(:multi, fn ->
             __eventful_transition__(actor, resource, params)
           end)
+        end
+      end
+    end
+  end
+
+  defp next_state do
+    quote do
+      # An existing transitions module may already have its own next_state/2.
+      unless Module.defines?(__MODULE__, {:next_state, 2}) do
+        @doc """
+        Returns the state that the event leads to from the given state.
+
+        It only looks at the transitions defined in this module: no guard,
+        database or recorder is involved. Returns `:error` if there is no such
+        transition, or if there are several that lead to different states.
+        """
+        @spec next_state(any, any) :: {:ok, any} | :error
+        def next_state(state, event_name) do
+          states =
+            for %{from: ^state, via: ^event_name, to: to} <- @transitions,
+                uniq: true,
+                do: to
+
+          case states do
+            [next_state] -> {:ok, next_state}
+            _ -> :error
+          end
         end
       end
     end
@@ -157,7 +209,10 @@ defmodule Eventful.Transition do
 
   @doc false
   def transit(changes, trigger, options) do
-    multi = build_multi(changes, trigger, Keyword.fetch!(options, :state))
+    multi =
+      changes
+      |> build_multi(options)
+      |> maybe_run_trigger(trigger)
 
     case Process.get(@mode_key, :transaction) do
       :multi ->
@@ -172,11 +227,27 @@ defmodule Eventful.Transition do
     end
   end
 
-  defp build_multi({changeset, event_changeset}, trigger, state) do
+  # The recorder runs after the update, so it sees the updated resource and
+  # never runs for a stale transition.
+  defp build_multi({changeset, %Eventful.Record{} = record}, options) do
+    recorder =
+      Eventful.Recorder.fetch!(record, Keyword.fetch!(options, :transitions))
+
+    Ecto.Multi.new()
+    |> update_resource(changeset, options)
+    |> Ecto.Multi.run(:event, &recorder.record(&1, record, &2))
+  end
+
+  defp build_multi({changeset, event_changeset}, options) do
     Ecto.Multi.new()
     |> Ecto.Multi.insert(:event, event_changeset)
-    |> Ecto.Multi.update(:resource, changeset, stale_error_field: state)
-    |> maybe_run_trigger(trigger)
+    |> update_resource(changeset, options)
+  end
+
+  defp update_resource(multi, changeset, options) do
+    Ecto.Multi.update(multi, :resource, changeset,
+      stale_error_field: Keyword.fetch!(options, :state)
+    )
   end
 
   defp maybe_run_trigger(multi, nil), do: multi
@@ -246,7 +317,13 @@ defmodule Eventful.Transition do
         |> unquote(module).state_changeset(%{
           @eventful_state => unquote(to_state)
         })
-        |> governor.via.with_metadata(actor, resource, params)
+        |> Eventful.Recorder.with_event(
+          governor,
+          unquote(to_state),
+          actor,
+          resource,
+          params
+        )
         |> unquote(expression).()
       end
     end

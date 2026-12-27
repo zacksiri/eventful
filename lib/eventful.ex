@@ -59,25 +59,65 @@ defmodule Eventful do
           field :current_state, :string, default: "created"
         end
       end
+
+  ## Recording without an events table
+
+  An application that keeps its own journal can record transitions there
+  instead of in an events table. Name an `Eventful.Recorder` in place of the
+  parent and the actor:
+
+      defmodule MyApp.Post.Event do
+        alias MyApp.Post
+
+        use Eventful, recorder: MyApp.Journal
+
+        handle(:transitions, using: Post.Transitions)
+      end
+
+  The event module then has no schema and no table, so `:table_name` can't be
+  given together with `:recorder`. The other options describe the events table
+  too and have no effect.
   """
 
   defmacro __using__(options) do
-    caller = __CALLER__.module
-    binary_id = Keyword.get(options, :binary_id)
+    case Keyword.get(options, :recorder) do
+      nil ->
+        using_table(options, __CALLER__)
+
+      recorder ->
+        if Keyword.get(options, :table_name) do
+          raise CompileError,
+            file: __CALLER__.file,
+            line: __CALLER__.line,
+            description:
+              "use Eventful accepts either :recorder or :table_name, not both: " <>
+                "an event module with a recorder has no events table"
+        end
+
+        using_recorder(expand_alias(recorder, __CALLER__))
+    end
+  end
+
+  defp using_recorder(recorder) do
+    quote do
+      import Eventful
+
+      Module.register_attribute(__MODULE__, :eventful_handlers,
+        accumulate: true
+      )
+
+      @before_compile Eventful
+
+      @doc false
+      def __eventful_recorder__, do: unquote(recorder)
+    end
+  end
+
+  defp using_table(options, env) do
+    caller = env.module
+    binary_id_type = binary_id_type(Keyword.get(options, :binary_id))
     {parent_relation, parent_module} = Keyword.get(options, :parent)
     {actor_relation, actor_module} = Keyword.get(options, :actor)
-
-    binary_id_type =
-      cond do
-        binary_id && is_boolean(binary_id) ->
-          :binary_id
-
-        binary_id && is_tuple(binary_id) ->
-          binary_id
-
-        true ->
-          nil
-      end
 
     table_name =
       Keyword.get(options, :table_name) || "#{parent_relation}_events"
@@ -154,6 +194,10 @@ defmodule Eventful do
     end
   end
 
+  defp binary_id_type(true), do: :binary_id
+  defp binary_id_type(type) when is_tuple(type), do: type
+  defp binary_id_type(_), do: nil
+
   @doc """
   You can use the handle function to define the handler for a given domain:
 
@@ -181,8 +225,8 @@ defmodule Eventful do
   end
 
   # Expanding the alias as if inside a function records a runtime reference to
-  # the handler module, so the event module does not have to be recompiled
-  # whenever the handler changes.
+  # the handler or recorder module, so the event module does not have to be
+  # recompiled whenever that module changes.
   defp expand_alias({:__aliases__, _, _} = alias, env),
     do: Macro.expand(alias, %{env | function: {:handle, 3}})
 

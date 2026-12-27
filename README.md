@@ -13,7 +13,7 @@ You can add `eventful` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:eventful, "~> 3.4.0"}
+    {:eventful, "~> 3.5.0"}
   ]
 end
 ```
@@ -234,6 +234,29 @@ That's it! That's how your set up your first auditable state machine on your sch
 ```elixir
 {:ok, transition} = Eventful.Transit.perform(post, user, "publish")
 ```
+
+## Using your own journal
+
+If your application already keeps an append-only journal, Eventful can record transitions there instead of in an events table. Name a recorder in the event module:
+
+```elixir
+defmodule MyApp.Post.Event do
+  use Eventful, recorder: MyApp.Journal
+
+  handle(:transitions, using: MyApp.Post.Transitions)
+end
+
+defmodule MyApp.Journal do
+  @behaviour Eventful.Recorder
+
+  @impl true
+  def record(repo, %Eventful.Record{} = record, %{resource: post}) do
+    # Append to your journal and return {:ok, entry} or {:error, reason}.
+  end
+end
+```
+
+The recorder runs in the transition's transaction, after the record is updated. If it returns an error, the transition is rolled back. See the [recorders guide](guides/introduction/recorders.md) for when to use a recorder and when to use the events table.
 
 ## SQLite
 

@@ -23,10 +23,12 @@ defmodule Eventful.Metadata do
     params
     |> maybe_merge(:comment)
     |> maybe_merge(:parameters)
-    |> Map.merge(%{changes: changed_attributes(resource, changes)})
+    |> Map.merge(%{changes: changes(resource, changes)})
   end
 
-  defp changed_attributes(resource, changes) do
+  @doc false
+  @spec changes(any, map) :: map
+  def changes(resource, changes) do
     Enum.reduce(changes, %{}, fn {key, value}, acc ->
       Map.merge(acc, %{
         key => %{from: Map.get(resource, key), to: value}

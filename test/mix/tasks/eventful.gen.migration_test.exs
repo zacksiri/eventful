@@ -135,6 +135,17 @@ defmodule Mix.Tasks.Eventful.Gen.MigrationTest do
     refute File.exists?(path)
   end
 
+  test "rejects a module that has a recorder instead of an events table",
+       %{path: path} do
+    assert_raise Mix.Error,
+                 ~r/Eventful.Test.Document.Event has no events table .* Eventful.Test.Journal/,
+                 fn ->
+                   generate("Eventful.Test.Document.Event", path)
+                 end
+
+    refute File.exists?(path)
+  end
+
   test "rejects a module that does not exist", %{path: path} do
     assert_raise Mix.Error, ~r/could not load Eventful.Test.Missing/, fn ->
       generate("Eventful.Test.Missing", path)
