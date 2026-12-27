@@ -25,5 +25,7 @@ defmodule Eventful.Test.Document do
     field(:current_state_version, :integer, default: 0)
 
     field(:visibility, :string, default: "private")
+
+    timestamps(inserted_at: false, type: :utc_datetime_usec)
   end
 end

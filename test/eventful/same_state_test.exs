@@ -22,6 +22,8 @@ defmodule Eventful.SameStateTest do
     schema "models" do
       field(:current_state, :string, default: "created")
       field(:current_state_version, :integer, default: 0)
+
+      timestamps(inserted_at: false, type: :utc_datetime_usec)
     end
   end
 
@@ -61,5 +63,19 @@ defmodule Eventful.SameStateTest do
 
     assert Repo.get!(Revisable, revisable.id).current_state_version == 0
     assert Repo.aggregate(Revisable.Event, :count) == 2
+  end
+
+  test "without a recorder, it does not change updated_at" do
+    updated_at = ~U[2020-01-01 00:00:00.000000Z]
+    revisable = Repo.insert!(%Revisable{updated_at: updated_at})
+    actor = Repo.insert!(%Actor{name: "zack"})
+
+    assert {:ok, %{resource: %{updated_at: ^updated_at}}} =
+             Revisable.Event.handle(revisable, actor, %{
+               domain: "transitions",
+               name: "revise"
+             })
+
+    assert Repo.get!(Revisable, revisable.id).updated_at == updated_at
   end
 end
