@@ -13,7 +13,7 @@ defmodule Eventful.Record do
     * `:changes` - the changed attributes, in the same form as in the metadata
       of an event: `%{current_state: %{from: "draft", to: "published"}}`. It's
       empty for a transition to the same state, which changes nothing here
-    * `:actor` - whatever the caller passed as the actor
+    * `:actor` - whatever the caller passed as the actor, which can be `nil`
     * `:comment` - the comment the caller passed, if any
     * `:parameters` - the parameters the caller passed, if any. They can be any
       term

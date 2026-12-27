@@ -38,7 +38,6 @@ defmodule MyApp.Journal do
       kind: "post." <> record.name,
       subject_id: post.id,
       subject_version: post.current_state_version,
-      actor: record.actor,
       from: record.from,
       to: record.to
     })
@@ -48,7 +47,7 @@ end
 
 Transitions, guards, triggers and `governs/3` stay the same. The event module has no table, so `:table_name` can't be given with `:recorder`, and `mix eventful.gen.migration` refuses the module.
 
-`Eventful.Record` describes the transition. Its `resource` is the record before the transition, and the last argument holds the updated one. The actor doesn't have to be an Ecto struct: it's whatever you pass to `handle/3`. The parameters can be any term too. Eventful passes both on untouched, so check them before you store them.
+`Eventful.Record` describes the transition. Its `resource` is the record before the transition, and the last argument holds the updated one. The parameters can be any term. Eventful passes them on untouched, so check them before you store them.
 
 A guard receives the `Eventful.Record` in place of the event changeset:
 
@@ -59,6 +58,28 @@ fn {post_changeset, %Eventful.Record{actor: actor}} = changes ->
     else: {:error, "guard failed"}
 end
 ```
+
+## Recording the actor
+
+With an events table, an actor is required and stored through the actor association. With a recorder, Eventful passes on whatever you gave as the actor. It doesn't have to be an Ecto struct, and Eventful doesn't store, cast or check it. A missing actor (`nil`) is accepted too, so refuse it in the recorder if every entry needs one:
+
+```
+def record(repo, %Eventful.Record{actor: %User{} = user} = record, %{resource: post}) do
+  repo.insert(%Entry{
+    kind: "post." <> record.name,
+    subject_id: post.id,
+    actor_id: user.id
+  })
+end
+
+def record(_repo, %Eventful.Record{}, _changes), do: {:error, :actor_required}
+```
+
+The last clause matches a missing actor and any other value that isn't a `User`. Its error rolls the transition back.
+
+What you store is your choice. An ID points to a record that can change or be deleted later. A name or a key keeps the entry readable without that record, but doesn't follow a rename.
+
+Take the actor from what your application has authenticated, such as the signed-in user, and not from request parameters.
 
 ## What happens when
 

@@ -30,10 +30,18 @@ defmodule Eventful.RecorderTest do
     @moduledoc false
     @behaviour Eventful.Recorder
 
-    # Has no clause for "publish".
+    # Requires an actor for "submit", and has no clause for "publish".
     @impl true
-    def record(_repo, %Eventful.Record{name: "archive"}, _steps),
-      do: {:ok, :archived}
+    def record(_repo, %Eventful.Record{name: "submit", actor: nil}, _steps),
+      do: {:error, :actor_required}
+
+    def record(repo, %Eventful.Record{name: "submit"}, %{resource: memo}) do
+      repo.insert(%Entry{
+        kind: "submit",
+        subject_id: memo.id,
+        subject_version: 0
+      })
+    end
   end
 
   defmodule Memo.Event do
@@ -50,6 +58,12 @@ defmodule Eventful.RecorderTest do
     Eventful.RecorderTest.Memo
     |> transition(
       [from: "draft", to: "published", via: "publish"],
+      fn changes -> transit(changes) end
+    )
+
+    Eventful.RecorderTest.Memo
+    |> transition(
+      [from: "draft", to: "submitted", via: "submit"],
       fn changes -> transit(changes) end
     )
   end
@@ -200,6 +214,21 @@ defmodule Eventful.RecorderTest do
         assert entries(document) == [event_name]
       end
     end
+  end
+
+  test "a recorder that requires an actor rolls back a transition without one" do
+    memo = Repo.insert!(%Memo{})
+    params = %{domain: "transitions", name: "submit"}
+
+    assert {:error, %Eventful.Error{code: :event, message: :actor_required}} =
+             Memo.Event.handle(memo, nil, params)
+
+    assert Repo.get!(Memo, memo.id).current_state == "draft"
+    assert entries(memo) == []
+
+    assert {:ok, _} = Memo.Event.handle(memo, %{id: 1}, params)
+    assert Repo.get!(Memo, memo.id).current_state == "submitted"
+    assert entries(memo) == ["submit"]
   end
 
   describe "a recorder without a matching clause" do
